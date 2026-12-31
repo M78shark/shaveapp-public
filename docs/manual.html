@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ShaveApp v0.5.0 かんたん図解マニュアル — STUDIO MIKASAGAWA</title>
+<style>
+  /* Balanced / Dark Studio · High-school-friendly graphical guide · 3 Inline SVGs · Gatekeeper A/B (GUI + xattr) · Privacy audit · MIT OSS / Beer Campaware · 100% offline */
+  :root {
+    --paper: #0E1117;
+    --surface: #141922;
+    --ink: #F2F5F9;
+    --ink2: #CDD5E0;
+    --mute: #9BA8BA;
+    --hair: #2A3240;
+    --accent: #29D4FF;
+    --accent-text: #5EE0FF;
+    --accent-2: #FFB833;
+    --accent-2-text: #FFD166;
+    --ok: #2EE69E;
+    --ok-text: #62F0B8;
+    --bad: #FF6B6E;
+    --bad-text: #FF9496;
+    --pad-x: clamp(24px, 8vw, 96px);
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "Noto Sans CJK JP", sans-serif;
+    font-size: 16px;
+    line-height: 1.72;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body { padding: 56px var(--pad-x) 88px; }
+  main { max-width: 1080px; margin: 0 auto; }
+
+  h1, h2, h3 { margin: 0; text-wrap: pretty; color: var(--ink); }
+  h1 { font-size: clamp(34px, 5vw, 52px); font-weight: 800; letter-spacing: -0.025em; line-height: 1.18; }
+  h2 { font-size: clamp(23px, 2.8vw, 30px); font-weight: 700; letter-spacing: -0.015em; line-height: 1.28; margin-bottom: 14px; }
+  h3 { font-size: 18px; font-weight: 700; line-height: 1.35; margin-bottom: 8px; }
+
+  p { margin: 0 0 14px; color: var(--ink2); max-width: 68ch; }
+  code, .mono {
+    font-family: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.9em;
+    color: var(--accent-text);
+  }
+
+  pre {
+    margin: 10px 0 12px;
+    padding: 12px 14px;
+    background: #0A0D12;
+    border: 1px solid var(--hair);
+    color: var(--ok-text);
+    font-family: "SF Mono", ui-monospace, Menlo, monospace;
+    font-size: 13.5px;
+    overflow-x: auto;
+  }
+
+  .hero { padding-bottom: 36px; border-bottom: 1px solid var(--hair); }
+  .deck { margin-top: 16px; font-size: clamp(17px, 2vw, 20px); line-height: 1.62; color: var(--ink2); max-width: 64ch; }
+  .credit-line { margin-top: 12px; font-size: 14px; color: var(--mute); }
+
+  .hero-metrics {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 24px;
+    margin-top: 30px;
+    padding-top: 22px;
+    border-top: 1px solid var(--hair);
+  }
+  .metric-val {
+    font-family: "SF Mono", ui-monospace, Menlo, monospace;
+    font-size: clamp(20px, 2.2vw, 26px);
+    font-weight: 700;
+    color: var(--ink);
+    line-height: 1.18;
+    white-space: nowrap;
+  }
+  .metric-val.cyan { color: var(--accent-text); }
+  .metric-val.amber { color: var(--accent-2-text); }
+  .metric-val.ok { color: var(--ok-text); }
+  .metric-label { margin-top: 6px; font-size: 13px; color: var(--mute); line-height: 1.45; }
+
+  .sec { margin-top: 60px; padding-top: 28px; border-top: 1px solid var(--hair); }
+  .sec.no-rule { border-top: none; padding-top: 0; }
+
+  figure { margin: 24px 0 0; }
+  .fig-title { font-size: 19px; font-weight: 700; color: var(--ink); line-height: 1.35; margin-bottom: 12px; }
+  figcaption { margin-top: 10px; font-size: 13px; color: var(--mute); line-height: 1.5; }
+
+  .two-col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; margin-top: 22px; }
+  .three-col { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; margin-top: 22px; }
+  .col-item { padding: 16px 18px; background: var(--surface); border-top: 2px solid var(--hair); border: 1px solid var(--hair); border-top-width: 3px; }
+  .col-item.cyan-top { border-top-color: var(--accent); }
+  .col-item.amber-top { border-top-color: var(--accent-2); }
+  .col-item.ok-top { border-top-color: var(--ok); }
+
+  ul, ol { margin: 8px 0 0; padding-left: 1.3em; color: var(--ink2); }
+  li { margin-bottom: 8px; line-height: 1.62; }
+  strong { color: var(--ink); font-weight: 700; }
+
+  .table-wrap { overflow-x: auto; margin-top: 18px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14.5px; line-height: 1.55; }
+  th {
+    text-align: left;
+    font-family: "SF Mono", ui-monospace, Menlo, monospace;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--mute);
+    padding: 10px 14px 10px 0;
+    border-bottom: 1px solid var(--hair);
+  }
+  td { padding: 12px 14px 12px 0; border-bottom: 1px solid var(--hair); color: var(--ink2); vertical-align: top; }
+  td.nowrap { white-space: nowrap; color: var(--ink); font-weight: 600; }
+
+  .tag-cyan { color: var(--accent-text); font-weight: 700; }
+  .tag-amber { color: var(--accent-2-text); font-weight: 700; }
+  .tag-ok { color: var(--ok-text); font-weight: 700; }
+
+  .steps { list-style: none; padding-left: 0; margin-top: 20px; counter-reset: step; }
+  .steps li {
+    position: relative;
+    padding-left: 44px;
+    padding-bottom: 16px;
+    margin-bottom: 14px;
+    border-bottom: 1px solid var(--hair);
+    counter-increment: step;
+  }
+  .steps li:last-child { border-bottom: none; padding-bottom: 0; }
+  .steps li::before {
+    content: counter(step);
+    position: absolute;
+    left: 0;
+    top: 2px;
+    width: 28px;
+    height: 28px;
+    line-height: 26px;
+    text-align: center;
+    font-family: "SF Mono", ui-monospace, Menlo, monospace;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--accent-text);
+    border: 1px solid var(--accent);
+  }
+
+  .note-strip { margin-top: 20px; padding: 12px 16px; background: rgba(255, 184, 51, 0.08); border-left: 3px solid var(--accent-2); }
+  .note-strip.ok { background: rgba(46, 230, 158, 0.07); border-left-color: var(--ok); }
+  .note-strip p { margin-bottom: 6px; font-size: 14.5px; }
+  .note-strip p:last-child { margin-bottom: 0; }
+
+  .band {
+    margin: 56px calc(-1 * var(--pad-x)) 0;
+    padding: 40px var(--pad-x);
+    background: var(--surface);
+    border-top: 1px solid var(--hair);
+    border-bottom: 1px solid var(--hair);
+  }
+  .band-inner { max-width: 1080px; margin: 0 auto; }
+  .callout-quote { font-size: clamp(22px, 2.8vw, 30px); font-weight: 700; line-height: 1.45; color: var(--ink); max-width: 46ch; }
+  .callout-sub { margin-top: 12px; font-size: 15px; color: var(--mute); }
+
+  svg.diagram .node { transition: opacity 0.15s ease; }
+  svg.diagram:hover .node:not(:hover) { opacity: 0.78; }
+
+  footer { margin-top: 64px; padding-top: 20px; border-top: 1px solid var(--hair); font-size: 13px; color: var(--mute); }
+
+  @media screen and (max-width: 820px) {
+    .hero-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .two-col, .three-col { grid-template-columns: 1fr; gap: 18px; }
+  }
+
+  @media print {
+    @page { size: A4; margin: 12mm 8mm; background: var(--paper, #fff); }
+    :root { --pad-x: 4mm; }
+    html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    body { margin: 0 !important; padding: 0 var(--pad-x) !important; }
+    table { width: 100% !important; border-collapse: collapse; font-size: 12px; }
+    th, td { overflow-wrap: break-word; padding: 6px 8px !important; }
+    img, svg { max-width: 100% !important; height: auto; }
+    .hero-metrics, .two-col, .three-col, .band, figure { break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<main>
+
+  <header class="hero">
+    <h1>ShaveApp — 話すだけで爆速入力できる、無料・オープンソースAI音声アプリ</h1>
+    <p class="deck">キーを押して話すだけで、Macの中のAIがきれいに文章を整えて自動入力。外部送信ゼロ・追加アプリ不要・MITライセンスで改造自由の、日本語Macユーザー向け音声入力アプリです。</p>
+    <p class="credit-line">制作: <strong>STUDIO MIKASAGAWA（スタジオみかさがわ）</strong> · バージョン: <code>v0.5.0 (5)</code> · 対象: macOS 26以降のMac（Apple Silicon 推奨） · ライセンス: <strong>MIT License</strong></p>
+
+    <div class="hero-metrics">
+      <div>
+        <div class="metric-val cyan">爆速入力</div>
+        <div class="metric-label">話している間にAIを予熱して、離した瞬間に貼付</div>
+      </div>
+      <div>
+        <div class="metric-val amber">2つのAI</div>
+        <div class="metric-label">普段用「ライト」とメール用「丁寧」をキー1つで切替</div>
+      </div>
+      <div>
+        <div class="metric-val ok">送信ゼロ</div>
+        <div class="metric-label">コード精査済み。声も文章もMacの外へ出ない</div>
+      </div>
+      <div>
+        <div class="metric-val">無料OSS</div>
+        <div class="metric-label">MITで改造自由。気に入ったらビール1杯カンパ</div>
+      </div>
+    </div>
+  </header>
+
+  <section class="sec no-rule">
+    <h2>① アプリをダウンロードする方法（GitHubから取る場合）</h2>
+    <p>「GitHub（ギットハブ）」は、アプリやソースコードを置いておく倉庫のようなサイトです。<strong>プログラミング知識は不要です。</strong>やることは「画面右側にある <code>Releases</code> を開いて、<code>ShaveApp.dmg</code> をクリックするだけ」です。</p>
+
+    <figure>
+      <div class="fig-title">GitHubでは「Releases → ShaveApp.dmg」の1か所をクリックするだけで届く</div>
+      <svg class="diagram" viewBox="0 0 720 268" width="100%" role="img" aria-label="GitHub ReleasesからShaveApp.dmgをダウンロードする手順図">
+        <defs>
+          <marker id="dlArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#29D4FF"/>
+          </marker>
+        </defs>
+        <g class="node">
+          <title>ステップ1：GitHubページを開いたら、右側にある Releases をクリックします。</title>
+          <rect x="16" y="28" width="206" height="196" fill="#141922" stroke="#2A3240" stroke-width="1.5"/>
+          <rect x="16" y="28" width="206" height="30" fill="#1B2230"/>
+          <circle cx="34" cy="43" r="4" fill="#FF6B6E"/>
+          <circle cx="48" cy="43" r="4" fill="#FFB833"/>
+          <circle cx="62" cy="43" r="4" fill="#2EE69E"/>
+          <text x="119" y="48" text-anchor="middle" fill="#CDD5E0" font-size="12" font-weight="600">GitHub ページ</text>
+          <rect x="30" y="76" width="106" height="96" fill="#0E1117" stroke="#2A3240" stroke-width="1"/>
+          <text x="83" y="106" text-anchor="middle" fill="#9BA8BA" font-size="12">プログラム置き場</text>
+          <text x="83" y="128" text-anchor="middle" fill="#9BA8BA" font-size="12">改造したい人だけ</text>
+          <text x="83" y="148" text-anchor="middle" fill="#9BA8BA" font-size="12">見てください</text>
+          <rect x="144" y="76" width="66" height="62" fill="#162936" stroke="#29D4FF" stroke-width="2"/>
+          <text x="177" y="102" text-anchor="middle" fill="#5EE0FF" font-size="12.5" font-weight="700">Releases</text>
+          <text x="177" y="124" text-anchor="middle" fill="#F2F5F9" font-size="12">ここを押す</text>
+          <text x="119" y="204" text-anchor="middle" fill="#5EE0FF" font-size="13" font-weight="700">1. 右側の Releases</text>
+        </g>
+        <line x1="224" y1="126" x2="250" y2="126" stroke="#29D4FF" stroke-width="2" marker-end="url(#dlArrow)"/>
+        <g class="node">
+          <title>ステップ2：Latest の下にある Assets から ShaveApp.dmg をクリックします。</title>
+          <rect x="254" y="28" width="224" height="196" fill="#141922" stroke="#2A3240" stroke-width="1.5"/>
+          <rect x="254" y="28" width="224" height="30" fill="#1B2230"/>
+          <text x="366" y="48" text-anchor="middle" fill="#CDD5E0" font-size="12" font-weight="600">Releases（最新版）</text>
+          <text x="274" y="84" fill="#62F0B8" font-size="12.5" font-weight="700">v0.5.0  Latest</text>
+          <text x="274" y="108" fill="#CDD5E0" font-size="12">Assets（ファイル一覧）</text>
+          <rect x="272" y="120" width="188" height="44" fill="#162936" stroke="#29D4FF" stroke-width="2"/>
+          <text x="366" y="147" text-anchor="middle" fill="#F2F5F9" font-size="13.5" font-weight="700">ShaveApp.dmg</text>
+          <text x="366" y="204" text-anchor="middle" fill="#5EE0FF" font-size="13" font-weight="700">2. dmg をクリック</text>
+        </g>
+        <line x1="480" y1="126" x2="506" y2="126" stroke="#29D4FF" stroke-width="2" marker-end="url(#dlArrow)"/>
+        <g class="node">
+          <title>ステップ3：Macの「ダウンロード」フォルダに ShaveApp.dmg が保存されます。</title>
+          <rect x="510" y="28" width="194" height="196" fill="#141922" stroke="#2EE69E" stroke-width="1.5"/>
+          <rect x="510" y="28" width="194" height="30" fill="#1B2230"/>
+          <text x="607" y="48" text-anchor="middle" fill="#CDD5E0" font-size="12" font-weight="600">あなたの Mac</text>
+          <rect x="536" y="78" width="142" height="82" fill="#0E1117" stroke="#2EE69E" stroke-width="1.5"/>
+          <text x="607" y="108" text-anchor="middle" fill="#62F0B8" font-size="12.5" font-weight="700">ダウンロード</text>
+          <text x="607" y="132" text-anchor="middle" fill="#F2F5F9" font-size="13" font-weight="600">ShaveApp.dmg</text>
+          <text x="607" y="150" text-anchor="middle" fill="#9BA8BA" font-size="12">保存完了！</text>
+          <text x="607" y="204" text-anchor="middle" fill="#62F0B8" font-size="13" font-weight="700">3. ダブルクリック</text>
+        </g>
+      </svg>
+      <figcaption>緑色の「Code」ボタンではなく、画面右側の <code>Releases</code> から <code>ShaveApp.dmg</code> を選びます。中身を見たり改造したりしたい方は、同じ GitHub ページからソースコードを取得できます。</figcaption>
+    </figure>
+  </section>
+
+  <section class="sec">
+    <h2>② インストールと初回起動の解除（重要・ここを必ず確認！）</h2>
+    <p>ダウンロードした <strong><code>ShaveApp.dmg</code></strong> をダブルクリックすると、専用背景のウィンドウが開き、<code>ShaveApp.app</code>・<code>Applications</code>・<code>ShaveAppマニュアル.html</code> の3つが出てきます。<strong>必ず「開いたウィンドウの中」でドラッグ＆ドロップ</strong>してください。</p>
+
+    <figure>
+      <div class="fig-title">「同じウィンドウ内の Applications」へ入れるのが正解。Dockへ入れるとエイリアスになる</div>
+      <svg class="diagram" viewBox="0 0 720 260" width="100%" role="img" aria-label="正しいインストール先と間違えやすいDockドロップの比較図">
+        <defs>
+          <marker id="okArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#2EE69E"/>
+          </marker>
+          <marker id="badArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#FF6B6E"/>
+          </marker>
+        </defs>
+        <g class="node">
+          <title>正解：ShaveApp.dmg を開いたウィンドウの中にある Applications へドラッグ＆ドロップします。</title>
+          <rect x="16" y="20" width="332" height="218" fill="#141922" stroke="#2EE69E" stroke-width="2"/>
+          <rect x="16" y="20" width="332" height="34" fill="#132920"/>
+          <text x="182" y="42" text-anchor="middle" fill="#62F0B8" font-size="14" font-weight="700">◯ 正解（このウィンドウの中で移動）</text>
+          <rect x="40" y="80" width="104" height="84" fill="#0E1117" stroke="#29D4FF" stroke-width="1.5"/>
+          <text x="92" y="116" text-anchor="middle" fill="#F2F5F9" font-size="13" font-weight="700">ShaveApp</text>
+          <text x="92" y="138" text-anchor="middle" fill="#5EE0FF" font-size="12">.app</text>
+          <line x1="150" y1="122" x2="212" y2="122" stroke="#2EE69E" stroke-width="3" marker-end="url(#okArrow)"/>
+          <rect x="218" y="80" width="106" height="84" fill="#0E1117" stroke="#2EE69E" stroke-width="1.5"/>
+          <text x="271" y="114" text-anchor="middle" fill="#62F0B8" font-size="12.5" font-weight="700">Applications</text>
+          <text x="271" y="138" text-anchor="middle" fill="#CDD5E0" font-size="12">右隣のフォルダ</text>
+          <text x="182" y="196" text-anchor="middle" fill="#F2F5F9" font-size="13" font-weight="700">「置き換えますか？」→「置き換える」</text>
+          <text x="182" y="218" text-anchor="middle" fill="#9BA8BA" font-size="12">辞書も設定もそのまま引き継がれます</text>
+        </g>
+        <g class="node">
+          <title>間違い：画面下の Dock にあるアプリケーションへドロップすると、エイリアスが増えるだけで更新されません。</title>
+          <rect x="372" y="20" width="332" height="218" fill="#141922" stroke="#FF6B6E" stroke-width="2"/>
+          <rect x="372" y="20" width="332" height="34" fill="#2D1619"/>
+          <text x="538" y="42" text-anchor="middle" fill="#FF9496" font-size="14" font-weight="700">× 間違い（Dockへ入れると失敗）</text>
+          <rect x="396" y="78" width="104" height="62" fill="#0E1117" stroke="#2A3240" stroke-width="1.5"/>
+          <text x="448" y="114" text-anchor="middle" fill="#F2F5F9" font-size="13" font-weight="700">ShaveApp</text>
+          <path d="M 504 109 L 568 158" fill="none" stroke="#FF6B6E" stroke-width="3" stroke-dasharray="6 4" marker-end="url(#badArrow)"/>
+          <rect x="534" y="160" width="146" height="44" fill="#0E1117" stroke="#FF6B6E" stroke-width="1.5"/>
+          <text x="607" y="187" text-anchor="middle" fill="#FF9496" font-size="12.5" font-weight="700">Dock のアプリアイコン</text>
+          <text x="448" y="196" text-anchor="middle" fill="#FF9496" font-size="12.5" font-weight="700">エイリアス増殖</text>
+          <text x="448" y="218" text-anchor="middle" fill="#9BA8BA" font-size="12">旧版がそのまま残る</text>
+        </g>
+      </svg>
+      <figcaption>万一エイリアス（左下に小さな矢印が付いたアイコン）が増えたら、それだけゴミ箱へ捨てれば大丈夫です。</figcaption>
+    </figure>
+
+    <div class="note-strip">
+      <p><strong>なぜ初回だけ警告が出るの？</strong> ShaveAppは無料・カンパウェアの個人開発アプリのため、有料の Apple Developer Program（公証）には加入していません。macOSの仕組み上、未公証アプリを「警告ゼロ・完全1クリック」で自動解除することはできないため、<strong>初回だけ</strong>下のどちらか1回で開く許可をお願いします。</p>
+    </div>
+
+    <div class="two-col">
+      <div class="col-item cyan-top">
+        <h3>方法A：画面の操作で開く（おすすめ）</h3>
+        <ol>
+          <li><code>Applications</code> の ShaveApp を起動し、警告画面を <strong>「完了」</strong> で閉じます。</li>
+          <li><strong>システム設定 → プライバシーとセキュリティ</strong> を開きます。</li>
+          <li>下へスクロールし、ShaveApp の横にある <strong>「このまま開く」</strong> をクリックします。</li>
+          <li>パスワードまたは Touch ID を通せば完了です（2回目からは普通に起動します）。</li>
+        </ol>
+      </div>
+      <div class="col-item amber-top">
+        <h3>方法B：1行コピペで解除（いちばん速い）</h3>
+        <p>上のボタンが出てこない・何度押しても開けない場合は、「ターミナル」アプリを開いて下の1行を貼り付けて Enter を押します。</p>
+        <pre>xattr -cr /Applications/ShaveApp.app</pre>
+        <p>ダウンロード時についた「確認待ちタグ（quarantine属性）」だけを外すコマンドです。終わったらそのまま ShaveApp を起動できます。</p>
+      </div>
+    </div>
+
+    <ol class="steps">
+      <li><strong>更新のときだけ先に終了：</strong>すでに入っている方は、画面右上メニューバーのアイコンから <strong>「ShaveApp を終了」</strong> を押してから上書きしてください。<strong>※クリーナー系アプリ（BuhoCleaner等）で完全削除すると辞書や設定まで消えるので使わないでください。</strong></li>
+      <li><strong>自動貼付の許可をオン：</strong>起動したら <strong>システム設定 → プライバシーとセキュリティ → アクセシビリティ</strong> で <strong>ShaveApp</strong> をオンにします。マイク許可のダイアログが出たら「許可」を押してください。</li>
+    </ol>
+  </section>
+
+  <section class="sec">
+    <h2>③ なぜ「爆速」で「賢い」の？ 裏側のしくみ</h2>
+    <p>ShaveAppは macOS 26 標準の2つのAIをMacの中で直結させ、速さと賢さを両立しています。</p>
+
+    <figure>
+      <div class="fig-title">録音開始から自動貼付まで、すべてのAI処理がMac内で高速に直結する</div>
+      <svg class="diagram" viewBox="0 0 720 336" width="100%" role="img" aria-label="ShaveAppの爆速ローカルAI処理パイプライン">
+        <defs>
+          <marker id="arrowCyan" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#29D4FF"/>
+          </marker>
+          <marker id="arrowAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#FFB833"/>
+          </marker>
+        </defs>
+        <line x1="60" y1="126" x2="660" y2="126" stroke="#2A3240" stroke-width="2"/>
+        <g class="node">
+          <rect x="20" y="62" width="152" height="128" fill="#141922" stroke="#29D4FF" stroke-width="1.5"/>
+          <text x="36" y="90" fill="#5EE0FF" font-size="13" font-weight="700">1. キー押下</text>
+          <text x="36" y="116" fill="#F2F5F9" font-size="14" font-weight="700">録音スタート</text>
+          <text x="36" y="142" fill="#CDD5E0" font-size="12">裏でAIを予熱</text>
+          <text x="36" y="162" fill="#9BA8BA" font-size="12">session.prewarm()</text>
+        </g>
+        <line x1="172" y1="126" x2="196" y2="126" stroke="#29D4FF" stroke-width="2" marker-end="url(#arrowCyan)"/>
+        <g class="node">
+          <rect x="198" y="62" width="156" height="128" fill="#141922" stroke="#29D4FF" stroke-width="1.5"/>
+          <text x="214" y="90" fill="#5EE0FF" font-size="13" font-weight="700">2. 音声認識</text>
+          <text x="214" y="116" fill="#F2F5F9" font-size="14" font-weight="700">SpeechAnalyzer</text>
+          <text x="214" y="142" fill="#CDD5E0" font-size="12">DT高精度 / ST超高速</text>
+          <text x="214" y="162" fill="#9BA8BA" font-size="12">最大80語を先読み注入</text>
+        </g>
+        <line x1="354" y1="126" x2="378" y2="126" stroke="#29D4FF" stroke-width="2" marker-end="url(#arrowCyan)"/>
+        <g class="node">
+          <rect x="380" y="62" width="156" height="128" fill="#141922" stroke="#FFB833" stroke-width="1.5"/>
+          <text x="396" y="90" fill="#FFD166" font-size="13" font-weight="700">3. AI整文</text>
+          <text x="396" y="116" fill="#F2F5F9" font-size="14" font-weight="700">FoundationModels</text>
+          <text x="396" y="142" fill="#CDD5E0" font-size="12">ライト / 丁寧の2モード</text>
+          <text x="396" y="162" fill="#9BA8BA" font-size="12">誤混入ガード・3秒保護</text>
+        </g>
+        <line x1="536" y1="126" x2="560" y2="126" stroke="#FFB833" stroke-width="2" marker-end="url(#arrowAmber)"/>
+        <g class="node">
+          <rect x="562" y="62" width="138" height="128" fill="#141922" stroke="#2EE69E" stroke-width="1.5"/>
+          <text x="578" y="90" fill="#62F0B8" font-size="13" font-weight="700">4. 確定・貼付</text>
+          <text x="578" y="116" fill="#F2F5F9" font-size="14" font-weight="700">辞書→自動入力</text>
+          <text x="578" y="142" fill="#CDD5E0" font-size="12">ユーザー辞書が最優先</text>
+          <text x="578" y="162" fill="#9BA8BA" font-size="12">クリップボード復元</text>
+        </g>
+        <path d="M 631 190 L 631 266 L 276 266 L 276 194" fill="none" stroke="#FFB833" stroke-width="1.5" stroke-dasharray="6 5" marker-end="url(#arrowAmber)"/>
+        <rect x="332" y="244" width="256" height="44" fill="#0E1117" stroke="#FFB833" stroke-width="1"/>
+        <text x="460" y="264" text-anchor="middle" fill="#FFD166" font-size="12.5" font-weight="700">裏でこっそり：自動学習候補キュー</text>
+        <text x="460" y="281" text-anchor="middle" fill="#CDD5E0" font-size="12">速度を落とさず、よく出る誤変換を自動収集</text>
+      </svg>
+    </figure>
+  </section>
+
+  <section class="sec">
+    <h2>④ 基本の使い方（キー1つで2つのAIを使い分け）</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>モード</th><th>最初の設定キー</th><th>どう変換される？</th><th>おすすめの場面</th></tr>
+        </thead>
+        <tbody>
+          <tr><td class="nowrap"><span class="tag-cyan">ライトAIモード</span></td><td class="nowrap">左 Control (⌃)</td><td>句読点と誤変換だけをサッと整える。話した口調はそのまま。</td><td>メモ、LINE、検索、ふだんの高速入力</td></tr>
+          <tr><td class="nowrap"><span class="tag-amber">丁寧AIモード</span></td><td class="nowrap">右 Option (⌥)</td><td>自然な「です・ます」調へきれいに書き換えて入力。</td><td>メール返信、仕事・先生への連絡</td></tr>
+          <tr><td class="nowrap"><span class="tag-ok">最速AIオフ</span></td><td class="nowrap">ライトAI切替オフ</td><td>AI整文をスキップし、認識＋辞書だけで最速入力。</td><td>1ミリ秒でも速く打ちたいとき</td></tr>
+          <tr><td class="nowrap">やり直す</td><td class="nowrap">Esc</td><td>録音中でも確定中でも、その場でキャンセルして貼り付けない。</td><td>言い間違えた・誤って押したとき</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="sec">
+    <h2>⑤ 入力中HUDのオン・オフと移動</h2>
+    <div class="three-col">
+      <div class="col-item cyan-top">
+        <h3>オン・オフ切替</h3>
+        <p>コントロールパネル下の <code>HUD</code> バーで表示オフにできます。オフでも録音中はメニューバーのマイクが赤く光ります。</p>
+      </div>
+      <div class="col-item amber-top">
+        <h3>ドラッグで自由移動</h3>
+        <p>HUDのどこを掴んでも移動でき、離した位置を自動記憶します。録音中に動かしてもキャンセルされません。</p>
+      </div>
+      <div class="col-item ok-top">
+        <h3>表示テスト・リセット</h3>
+        <p>「表示テスト」で6秒だけプレビュー、「位置リセット」で画面下中央へ戻ります。</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec">
+    <h2>⑥ 話すだけで賢くなる「自動学習辞書」</h2>
+    <ol class="steps">
+      <li><strong>普段どおり話すだけ：</strong>AI整文が動いた直後に、直す前と後の違い（短い語句だけ）を自動で <code>auto_learn_queue.json</code> にストックします。</li>
+      <li><strong>「辞書登録・管理」を開く：</strong>下の <strong>「自動学習候補（AI補正から抽出）」</strong> 枠に、よく出る順で最大5件まで並びます。</li>
+      <li><strong>ワンクリックで登録か却下：</strong>残したいものだけ <strong>「登録」</strong> を押すと正式なユーザー辞書へ入り、不要なものは <strong>「×」</strong> で消せます。</li>
+    </ol>
+  </section>
+
+  <section class="sec">
+    <h2>⑦ 外部へ情報送信してる？ → 完全にゼロです（コード精査済み）</h2>
+    <div class="note-strip ok">
+      <p><strong>検証結果：外部通信コード 0件。</strong>ソースコード（<code>shabeapp_g5_shaveapp.swift</code>）と権限ファイルを精査し、音声・認識テキスト・利用統計を外部サーバーへ送る仕組みが一切ないことを確認済みです。</p>
+    </div>
+    <ul>
+      <li><strong>通信APIゼロ：</strong><code>URLSession</code> / <code>URLRequest</code> / <code>NWConnection</code> / <code>CFNetwork</code> / <code>http(s)://</code> / <code>socket</code> / 解析SDK はすべて未使用。</li>
+      <li><strong>音声データは保存しない：</strong>マイクから入った音声はメモリ上で認識して終了後に破棄されます。</li>
+      <li><strong>Mac内に保存するものだけ：</strong><code>~/Library/Application Support/local.shaveapp.app/</code> 内の辞書（<code>replace_dict.json</code>）・学習候補（<code>auto_learn_queue.json</code>）・診断ログと、アプリ設定（<code>UserDefaults</code>）。</li>
+    </ul>
+  </section>
+
+  <section class="sec">
+    <h2>⑧ オープンソース・サポート方針・カンパウェアについて</h2>
+    <div class="three-col">
+      <div class="col-item cyan-top">
+        <h3>MITライセンス（改造自由）</h3>
+        <p>オープンソースとして公開しています。使うのも、ソースを読んで自分の好みに改造するのも、自由にどうぞ。</p>
+      </div>
+      <div class="col-item amber-top">
+        <h3>ビール代カンパウェア</h3>
+        <p>ダウンロード課金はありません。「便利だったよ、ビール1杯どうぞ」という気持ちのある方だけ応援してもらえたら嬉しいです。</p>
+      </div>
+      <div class="col-item ok-top">
+        <h3>サポートは気が向いた時のみ</h3>
+        <p>個人制作・無保証です。サポートや更新は作者が気が向いたときだけ行います。気になる点は改造して楽しんでください。</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="band">
+    <div class="band-inner">
+      <div class="callout-quote">「話す → 整う → 入る」。外に送らず、待たせず、使うたびに自分の言葉になじむ。</div>
+      <div class="callout-sub">STUDIO MIKASAGAWA — 無料・オープンソース・完全ローカルの日本語音声入力アプリ。</div>
+    </div>
+  </section>
+
+  <footer>
+    ShaveApp <code>v0.5.0 (5)</code> かんたん図解マニュアル（オフラインHTML版 / MIT License）· 制作: <strong>STUDIO MIKASAGAWA（スタジオみかさがわ）</strong> · 対象: macOS 26以降 / Apple Silicon 推奨 · 更新日: 2026-12-31
+  </footer>
+
+</main>
+</body>
+</html>

@@ -1,0 +1,10 @@
+.DS_Store
+/build*/
+/dist/
+/*.app
+*.dmg
+*.log
+*.wav
+*.tsv
+*.zip
+replace_dict.json

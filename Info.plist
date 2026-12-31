@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key>
+    <string>ShaveApp</string>
+    <key>CFBundleIdentifier</key>
+    <string>local.shaveapp.app</string>
+    <key>CFBundleName</key>
+    <string>ShaveApp</string>
+    <key>CFBundleDisplayName</key>
+    <string>ShaveApp</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.5.0</string>
+    <key>CFBundleVersion</key>
+    <string>5</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>LSMinimumSystemVersion</key>
+    <string>26.0</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>ローカル音声認識（ShaveApp）のためにマイクを使用します。音声は外部送信されません。</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>認識したテキストをアクティブなアプリへ自動貼り付けするために使用します。</string>
+</dict>
+</plist>
