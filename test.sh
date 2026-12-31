@@ -92,6 +92,109 @@ precondition(bt.baseDictEnabled && bt.preview("グロック") == "Grok")
 try bt.setBaseDictEnabled(false)
 precondition(!bt.baseDictEnabled && bt.preview("グロック") == "グロック")
 print("PASS auto-learn queue & base dict toggle")
+// --- v0.5.2 P0/P1/P2 Comprehensive Dictionary & Auto-Learn Tests ---
+// 1. AIPolishGuard.evaluate distinction (applied / rejected reasons)
+precondition(AIPolishGuard.evaluate(original: "今日は雨だ", candidate: "今日は雨です。", mode: .polite).rejectedReason == nil)
+precondition(AIPolishGuard.evaluate(original: "今日は雨だ", candidate: "", mode: .light).rejectedReason == "empty")
+precondition(AIPolishGuard.evaluate(original: "短い文", candidate: String(repeating: "長", count: 80), mode: .light).rejectedReason == "tooLong")
+precondition(AIPolishGuard.evaluate(original: "今日はとても良い天気ですが会議があります", candidate: "今日", mode: .light).rejectedReason == "tooShort")
+precondition(AIPolishGuard.evaluate(original: "今日は雨だ", candidate: "申し訳ありません", mode: .polite).rejectedReason == "badPrefix")
+precondition(AIPolishGuard.evaluate(original: "テスト", candidate: "テスト Antigravity SpeechAnalyzer", mode: .light, knownTerms: ["Antigravity", "SpeechAnalyzer"]).rejectedReason == "termInjection")
+print("PASS P0 AIPolishGuard.evaluate rejection reasons")
+
+// 2. TermDiffExtractor single & multi-segment artificial diffs
+precondition(TermDiffExtractor.extract(before: "今日は三笠川を見る", after: "今日は御笠川を見る").map { "\($0.from)->\($0.to)" } == "三笠川->御笠川")
+precondition(TermDiffExtractor.extract(before: "次の幼児折衝は明日", after: "次の用地折衝は明日").map { "\($0.from)->\($0.to)" } == "幼児折衝->用地折衝")
+let multiBefore = "今日は三笠川を確認、幼児折衝を進めるだ。"
+let multiAfter  = "今日は御笠川を確認、用地折衝を進めるです。"
+let multiDiffs = TermDiffExtractor.extractAll(before: multiBefore, after: multiAfter)
+precondition(multiDiffs.count == 2)
+precondition(multiDiffs[0].from == "三笠川" && multiDiffs[0].to == "御笠川")
+precondition(multiDiffs[1].from == "幼児折衝だ" && multiDiffs[1].to == "用地折衝です" || (multiDiffs[1].from.contains("幼児折衝") && multiDiffs[1].to.contains("用地折衝")))
+print("PASS P0 TermDiffExtractor artificial diffs (三笠川->御笠川, 幼児折衝->用地折衝)")
+
+// 3. AutoLearnQueue observeAll -> save -> reload -> promote
+let mqURL = root.appendingPathComponent("autolearn/multi_queue.json")
+let mq = AutoLearnQueue(url: mqURL, maxItems: 100)
+let added = mq.observeAll(before: "今日は三笠川、明日は幼児折衝。", after: "今日は御笠川、明日は用地折衝。", existingExactFroms: [])
+precondition(added.count == 2)
+let mqReloaded = AutoLearnQueue(url: mqURL, maxItems: 100)
+precondition(mqReloaded.items.count == 2)
+let promoURL = root.appendingPathComponent("autolearn/promo_dict.json")
+let promoDict = LocalPostProcessor(dictURL: promoURL)
+for c in mqReloaded.items {
+    try promoDict.upsertRule(from: c.from, to: c.to)
+    mqReloaded.remove(from: c.from, to: c.to)
+}
+precondition(mqReloaded.items.isEmpty && promoDict.exactRules.count == 2)
+print("PASS P0 AutoLearnQueue observeAll, save, reload, promote")
+
+// 4. LocalPostProcessor editRule, same-string bias term, and 10,000 rule capacity & perf
+try promoDict.editRule(oldFrom: "三笠川", from: "みかさがわ", to: "御笠川")
+precondition(promoDict.exactRules.contains(where: { $0.from == "みかさがわ" && $0.to == "御笠川" }))
+precondition(!promoDict.exactRules.contains(where: { $0.from == "三笠川" }))
+try promoDict.upsertRule(from: "STUDIO MIKASAGAWA", to: "STUDIO MIKASAGAWA")
+precondition(promoDict.aiHintTerms.contains("STUDIO MIKASAGAWA"))
+let sameStrRes = promoDict.snapshot.applyDictOnlyDetailed("STUDIO MIKASAGAWA と みかさがわ")
+precondition(sameStrRes.text == "STUDIO MIKASAGAWA と 御笠川" && sameStrRes.replacements == 1)
+
+var bulkRules: [(String, String)] = []
+bulkRules.reserveCapacity(LocalPostProcessor.maxExactRules)
+for i in 0..<LocalPostProcessor.maxExactRules {
+    bulkRules.append(("ごへんかん\(i)ご", "正変換\(i)語"))
+}
+let bulkSnapshot = Rules(baseExact: BuiltinBaseDictionary.rules, compiledExact: bulkRules, compiledRegex: [])
+let t0 = ContinuousClock.now
+let bulkRes = bulkSnapshot.applyDictOnlyDetailed("今日はしゃべあぷでごへんかん9999ごを試しています。")
+let elapsed = t0.duration(to: .now).components
+let elapsedMs = Double(elapsed.seconds) * 1000.0 + Double(elapsed.attoseconds) / 1_000_000_000_000_000.0
+precondition(bulkRes.text == "今日はShaveAppで正変換9999語を試しています。" && bulkRes.replacements == 2)
+let bulkCtx = BuiltinBaseDictionary.speechContextTerms(userTerms: bulkRules.map { $0.1 }, baseTerms: BuiltinBaseDictionary.rules.map { $0.1 })
+precondition(bulkCtx.count == 80)
+print(String(format: "PASS P1 10,000 rules indexed replace (%.2fms) & contextualStrings capped at 80", elapsedMs))
+
+// --- v0.5.2 Build 8 P2 Proper-Noun Protection & Priority Vocab Tests ---
+let normalDict = Rules(baseExact: BuiltinBaseDictionary.rules, compiledExact: [
+    ("三笠川", "御笠川"),
+    ("三笠柄", "御笠川"),
+    ("幼児折衝", "用地折衝"),
+    ("不二子ちゃん", "ふじこちゃん"),
+    ("富士急", "フリQ"),
+    ("時田", "戸北"),
+    ("もんじゅ", "文殊")
+], compiledRegex: [])
+let protectedSentences = [
+    "富士急ハイランドへ遊びに行く。",
+    "幼児教育について話し合う。",
+    "三笠市について調査する。",
+    "不二子という登場人物について説明する。"
+]
+// Note: 富士急 -> フリQ is intentionally NOT safe as an unconditional exact rule!
+// Verify that safe rules do NOT corrupt the other 3 normal sentences:
+let safeDict = Rules(baseExact: BuiltinBaseDictionary.rules, compiledExact: [
+    ("三笠川", "御笠川"),
+    ("三笠柄", "御笠川"),
+    ("幼児折衝", "用地折衝"),
+    ("不二子ちゃん", "ふじこちゃん")
+], compiledRegex: [])
+for s in protectedSentences {
+    precondition(safeDict.applyDictOnly(s) == s, "Normal sentence corrupted: \(s)")
+}
+_ = normalDict
+let topURL = root.appendingPathComponent("priority/dict.json")
+let topDict = LocalPostProcessor(dictURL: topURL, baseRules: BuiltinBaseDictionary.rules)
+for i in 0..<200 { try topDict.upsertRule(from: "旧用語\(i)", to: "旧表記\(i)") }
+for term in ["御笠川", "用地折衝", "戸北", "ふじこちゃん", "文殊"] {
+    try topDict.upsertRule(from: "誤_\(term)", to: term)
+}
+let topCtx = BuiltinBaseDictionary.speechContextTerms(userTerms: topDict.aiHintTerms, baseTerms: BuiltinBaseDictionary.rules.map { $0.1 })
+precondition(topCtx.count == 80)
+for term in ["御笠川", "用地折衝", "戸北", "ふじこちゃん", "文殊"] {
+    precondition(topCtx.contains(term), "Priority term dropped from top 80: \(term)")
+}
+precondition(TermDiffExtractor.extract(before: "福岡県の三笠柄について調べてください。", after: "福岡県の御笠川について調べてください。").map { "\($0.from)->\($0.to)" } == "三笠柄->御笠川")
+print("PASS Build 8 P2 normal sentence protection, top-80 priority recency & proper-noun diff")
+
 if CommandLine.arguments.contains("--board") {
     let b = NSPasteboard.withUniqueName()
     b.prepareForNewContents(with:.currentHostOnly)

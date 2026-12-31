@@ -99,6 +99,7 @@ struct ReplaceDict: Codable {
 
 @MainActor
 final class LocalPostProcessor {
+    static let maxExactRules = 10_000
     let dictURL: URL
     private let legacy: URL?
     private let baseRules: [(String,String)]
@@ -107,7 +108,8 @@ final class LocalPostProcessor {
     private var original: Data?
     private var model = ReplaceDict(exact_rules: [])
     var exactRules: [ExactRule] { model.exact_rules }
-    var ruleCount: Int { exactRules.count + (model.regex_rules?.count ?? 0) }
+    var regexRuleCount: Int { model.regex_rules?.count ?? 0 }
+    var ruleCount: Int { exactRules.count + regexRuleCount }
     var baseRuleCount: Int { (model.base_dict_enabled ?? true) ? baseRules.count : 0 }
     var baseDictEnabled: Bool { model.base_dict_enabled ?? true }
     var aiHintTerms: [String] { exactRules.map { $0.to } }
@@ -207,7 +209,38 @@ final class LocalPostProcessor {
         if let idx = next.exact_rules.firstIndex(where: { $0.from == f }) {
             next.exact_rules[idx] = ExactRule(from: f, to: t)
         } else {
+            guard next.exact_rules.count < Self.maxExactRules else {
+                throw CocoaError(.fileWriteOutOfSpace)
+            }
             next.exact_rules.insert(ExactRule(from: f, to: t), at: 0)
+        }
+        try save(next)
+    }
+
+    func editRule(oldFrom: String, from: String, to: String) throws {
+        let f = from.trimmingCharacters(in: .whitespacesAndNewlines)
+        let t = to.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !f.isEmpty, !t.isEmpty else { return }
+        var next = model
+        if oldFrom == f {
+            if let idx = next.exact_rules.firstIndex(where: { $0.from == f }) {
+                next.exact_rules[idx] = ExactRule(from: f, to: t)
+            } else {
+                guard next.exact_rules.count < Self.maxExactRules else {
+                    throw CocoaError(.fileWriteOutOfSpace)
+                }
+                next.exact_rules.insert(ExactRule(from: f, to: t), at: 0)
+            }
+        } else {
+            next.exact_rules.removeAll { $0.from == oldFrom }
+            if let existingIdx = next.exact_rules.firstIndex(where: { $0.from == f }) {
+                next.exact_rules[existingIdx] = ExactRule(from: f, to: t)
+            } else {
+                guard next.exact_rules.count < Self.maxExactRules else {
+                    throw CocoaError(.fileWriteOutOfSpace)
+                }
+                next.exact_rules.insert(ExactRule(from: f, to: t), at: 0)
+            }
         }
         try save(next)
     }
@@ -248,6 +281,20 @@ struct Rules: Sendable {
     let compiledExact: [(String,String)]
     let compiledRegex: [(NSRegularExpression,String)]
     let removeFillers: Bool
+    private let baseIndex: [Character: [(String, String)]]
+    private let exactIndex: [Character: [(String, String)]]
+
+    private static func buildIndex(_ pairs: [(String, String)]) -> [Character: [(String, String)]] {
+        var map: [Character: [(String, String)]] = [:]
+        for pair in pairs {
+            guard let ch = pair.0.first else { continue }
+            map[ch, default: []].append(pair)
+        }
+        for key in map.keys {
+            map[key]?.sort { $0.0.count > $1.0.count }
+        }
+        return map
+    }
 
     init(baseExact: [(String,String)] = [],
          compiledExact: [(String,String)],
@@ -257,6 +304,8 @@ struct Rules: Sendable {
         self.compiledExact = compiledExact
         self.compiledRegex = compiledRegex
         self.removeFillers = removeFillers
+        self.baseIndex = Self.buildIndex(baseExact)
+        self.exactIndex = Self.buildIndex(compiledExact)
     }
 
     func apply(_ text: String) -> String {
@@ -264,23 +313,59 @@ struct Rules: Sendable {
         return applyDictOnly(cleaned)
     }
 
-    func applyDictOnly(_ text: String) -> String {
-        var out = text
-        for (src, dst) in baseExact {
-            if out.contains(src) {
-                out = out.replacingOccurrences(of: src, with: dst)
+    private func applyIndexed(_ text: String, index: [Character: [(String, String)]]) -> (text: String, count: Int) {
+        guard !index.isEmpty, !text.isEmpty else { return (text, 0) }
+        var result = ""
+        result.reserveCapacity(text.count)
+        var replacements = 0
+        var i = text.startIndex
+        while i < text.endIndex {
+            let ch = text[i]
+            if let bucket = index[ch] {
+                var matched = false
+                for (src, dst) in bucket {
+                    if text[i...].hasPrefix(src) {
+                        result.append(dst)
+                        if src != dst { replacements += 1 }
+                        i = text.index(i, offsetBy: src.count)
+                        matched = true
+                        break
+                    }
+                }
+                if matched { continue }
             }
+            result.append(ch)
+            i = text.index(after: i)
         }
-        for (src, dst) in compiledExact {
-            if out.contains(src) {
-                out = out.replacingOccurrences(of: src, with: dst)
-            }
+        return (result, replacements)
+    }
+
+    func applyDictOnly(_ text: String) -> String {
+        applyDictOnlyDetailed(text).text
+    }
+
+    func applyDictOnlyDetailed(_ text: String) -> (text: String, replacements: Int) {
+        var out = text
+        var total = 0
+        if !baseIndex.isEmpty {
+            let r = applyIndexed(out, index: baseIndex)
+            out = r.text
+            total += r.count
+        }
+        if !exactIndex.isEmpty {
+            let r = applyIndexed(out, index: exactIndex)
+            out = r.text
+            total += r.count
         }
         for (re, dst) in compiledRegex {
             let range = NSRange(out.startIndex..<out.endIndex, in: out)
-            out = re.stringByReplacingMatches(in: out, range: range, withTemplate: dst)
+            let n = re.numberOfMatches(in: out, range: range)
+            if n > 0 {
+                out = re.stringByReplacingMatches(in: out, range: range, withTemplate: dst)
+                total += n
+            }
         }
-        return out
+        return (out, total)
     }
 }
 
@@ -385,28 +470,47 @@ enum AIPolishMode: String, Sendable {
     }
 }
 
+enum AIPolishOutcome: Sendable, Equatable {
+    case skipped
+    case unchanged
+    case applied
+    case rejected(String)
+}
+
+struct AIProcessingMetrics: Equatable, Sendable {
+    var aiAttempts: Int = 0
+    var aiSuccesses: Int = 0
+    var aiCorrections: Int = 0
+    var aiUnchanged: Int = 0
+    var aiRejected: Int = 0
+    var learnCandidatesDetected: Int = 0
+    var dictReplacements: Int = 0
+    var lastAIMs: Int = 0
+    var lastOutcomeLabel: String = "-"
+}
+
 enum AIPolishGuard: Sendable {
     private static let badPrefixes = [
         "申し訳", "以下は", "以下の", "修正後", "補正後", "整形後", "出力:", "出力：", "結果:", "結果：", "はい、", "承知", "了解"
     ]
 
-    static func accept(original: String, candidate: String, mode: AIPolishMode, knownTerms: [String] = []) -> String {
+    static func evaluate(original: String, candidate: String, mode: AIPolishMode, knownTerms: [String] = []) -> (text: String, rejectedReason: String?) {
         let orig = original.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !orig.isEmpty else { return original }
+        guard !orig.isEmpty else { return (original, nil) }
         var cand = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
         if (cand.hasPrefix("「") && cand.hasSuffix("」") && !(orig.hasPrefix("「") && orig.hasSuffix("」"))) ||
            (cand.hasPrefix("\"") && cand.hasSuffix("\"") && !(orig.hasPrefix("\"") && orig.hasSuffix("\""))) {
             cand = String(cand.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        guard !cand.isEmpty else { return original }
+        guard !cand.isEmpty else { return (original, "empty") }
         let maxLen: Int = mode == .light
             ? max(Int(Double(orig.count) * 1.45) + 12, 40)
             : max(Int(Double(orig.count) * 1.8) + 20, 60)
-        if cand.count > maxLen { return original }
+        if cand.count > maxLen { return (original, "tooLong") }
         let minRatio: Double = mode == .light ? 0.5 : 0.4
-        if cand.count < max(Int(Double(orig.count) * minRatio), 1) { return original }
+        if cand.count < max(Int(Double(orig.count) * minRatio), 1) { return (original, "tooShort") }
         for prefix in badPrefixes where cand.hasPrefix(prefix) && !orig.hasPrefix(prefix) {
-            return original
+            return (original, "badPrefix")
         }
         if !knownTerms.isEmpty {
             let origLower = orig.lowercased()
@@ -418,11 +522,15 @@ enum AIPolishGuard: Sendable {
                 guard term.count >= 3, seen.insert(term).inserted else { continue }
                 if !origLower.contains(term) && candLower.contains(term) {
                     injected += 1
-                    if injected >= 2 { return original }
+                    if injected >= 2 { return (original, "termInjection") }
                 }
             }
         }
-        return cand
+        return (cand, nil)
+    }
+
+    static func accept(original: String, candidate: String, mode: AIPolishMode, knownTerms: [String] = []) -> String {
+        evaluate(original: original, candidate: candidate, mode: mode, knownTerms: knownTerms).text
     }
 }
 
@@ -483,9 +591,15 @@ enum LocalAIPolisher {
     }
 
     static func polish(_ text: String, mode: AIPolishMode, hints: [String] = [], timeoutSeconds: Double = 3.0) async -> (text: String, usedAI: Bool) {
+        let r = await polishDetailed(text, mode: mode, hints: hints, timeoutSeconds: timeoutSeconds)
+        return (r.text, r.usedAI)
+    }
+
+    static func polishDetailed(_ text: String, mode: AIPolishMode, hints: [String] = [], timeoutSeconds: Double = 3.0) async -> (text: String, usedAI: Bool, outcome: AIPolishOutcome, elapsedMs: Int) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, isAvailable else { return (text, false) }
-        guard #available(macOS 26.0, *) else { return (text, false) }
+        guard !trimmed.isEmpty, isAvailable else { return (text, false, .skipped, 0) }
+        guard #available(macOS 26.0, *) else { return (text, false, .skipped, 0) }
+        let began = ContinuousClock.now
         let inst = buildInstructions(mode: mode, hints: hints)
         let prewarmed = await MainActor.run { takeSession(mode: mode) as? LanguageModelSession }
         let maxTokens = min(max(trimmed.count * 2 + 16, 48), 512)
@@ -508,9 +622,17 @@ enum LocalAIPolisher {
             group.cancelAll()
             return first
         }
-        guard let raw = result else { return (text, false) }
-        let safe = AIPolishGuard.accept(original: text, candidate: raw, mode: mode, knownTerms: hints)
-        return (safe, safe != text)
+        let d = began.duration(to: .now).components
+        let elapsedMs = Int(Int64(d.seconds) * 1000 + d.attoseconds / 1_000_000_000_000_000)
+        guard let raw = result else { return (text, false, .rejected("timeoutOrError"), elapsedMs) }
+        let eval = AIPolishGuard.evaluate(original: text, candidate: raw, mode: mode, knownTerms: hints)
+        if let reason = eval.rejectedReason {
+            return (text, false, .rejected(reason), elapsedMs)
+        }
+        if eval.text != text {
+            return (eval.text, true, .applied, elapsedMs)
+        }
+        return (eval.text, false, .unchanged, elapsedMs)
     }
 }
 
@@ -532,6 +654,24 @@ enum TermDiffExtractor: Sendable {
         "いる->います", "ある->あります", "いい->よいです", "いい->いいです"
     ]
 
+    private static let segmentSeparators = CharacterSet(charactersIn: "、。，．！？!?\n")
+
+    private static func isKanji(_ ch: Character) -> Bool {
+        ch.unicodeScalars.contains { s in
+            (0x4E00...0x9FFF).contains(s.value) || (0x3400...0x4DBF).contains(s.value) || s.value == 0x3005
+        }
+    }
+
+    private static func isKatakana(_ ch: Character) -> Bool {
+        ch.unicodeScalars.contains { s in
+            (0x30A0...0x30FF).contains(s.value) || s.value == 0x30FC
+        }
+    }
+
+    private static func sameScript(_ x: Character, _ y: Character) -> Bool {
+        (isKanji(x) && isKanji(y)) || (isKatakana(x) && isKatakana(y))
+    }
+
     static func extract(before: String, after: String) -> (from: String, to: String)? {
         let a = Array(before.trimmingCharacters(in: .whitespacesAndNewlines))
         let b = Array(after.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -542,12 +682,56 @@ enum TermDiffExtractor: Sendable {
         while suf < (a.count - pre) && suf < (b.count - pre) && a[a.count - 1 - suf] == b[b.count - 1 - suf] {
             suf += 1
         }
-        let fromRaw = String(a[pre..<(a.count - suf)]).trimmingCharacters(in: trimChars)
-        let toRaw = String(b[pre..<(b.count - suf)]).trimmingCharacters(in: trimChars)
+        var left = pre
+        var rightA = a.count - suf
+        var rightB = b.count - suf
+        // Expand minimal diffs over contiguous Kanji/Katakana runs so compound words
+        // like "三笠川->御笠川" or "幼児折衝->用地折衝" are preserved instead of "三->御".
+        while left > 0 && left < rightA && left < rightB &&
+              a[left - 1] == b[left - 1] &&
+              sameScript(a[left - 1], a[left]) && sameScript(b[left - 1], b[left]) {
+            left -= 1
+        }
+        while rightA < a.count && rightB < b.count && rightA > left && rightB > left &&
+              a[rightA] == b[rightB] &&
+              sameScript(a[rightA], a[rightA - 1]) && sameScript(b[rightB], b[rightB - 1]) {
+            rightA += 1
+            rightB += 1
+        }
+        let fromRaw = String(a[left..<rightA]).trimmingCharacters(in: trimChars)
+        let toRaw = String(b[left..<rightB]).trimmingCharacters(in: trimChars)
         guard !fromRaw.isEmpty, !toRaw.isEmpty, fromRaw != toRaw else { return nil }
         guard fromRaw.count <= 14, toRaw.count <= 18 else { return nil }
         if ignoredEndings.contains("\(fromRaw)->\(toRaw)") { return nil }
         return (fromRaw, toRaw)
+    }
+
+    static func extractAll(before: String, after: String) -> [(from: String, to: String)] {
+        // Prefer 1-to-1 punctuation-segmented extraction so multiple short corrections
+        // across clauses do not collapse into a single long span.
+        let segA = before.components(separatedBy: segmentSeparators)
+            .map { $0.trimmingCharacters(in: trimChars) }
+            .filter { !$0.isEmpty }
+        let segB = after.components(separatedBy: segmentSeparators)
+            .map { $0.trimmingCharacters(in: trimChars) }
+            .filter { !$0.isEmpty }
+        if segA.count == segB.count, segA.count > 1 {
+            var out: [(from: String, to: String)] = []
+            var seen = Set<String>()
+            for (sa, sb) in zip(segA, segB) {
+                if let d = extract(before: sa, after: sb) {
+                    let key = "\(d.from)->\(d.to)"
+                    if seen.insert(key).inserted {
+                        out.append(d)
+                    }
+                }
+            }
+            if !out.isEmpty { return out }
+        }
+        if let single = extract(before: before, after: after) {
+            return [single]
+        }
+        return []
     }
 }
 
@@ -594,6 +778,18 @@ final class AutoLearnQueue {
         guard let diff = TermDiffExtractor.extract(before: before, after: after) else { return nil }
         guard !existingExactFroms.contains(diff.from) else { return nil }
         return record(from: diff.from, to: diff.to)
+    }
+
+    @discardableResult
+    func observeAll(before: String, after: String, existingExactFroms: Set<String>) -> [AutoLearnCandidate] {
+        let diffs = TermDiffExtractor.extractAll(before: before, after: after)
+        var added: [AutoLearnCandidate] = []
+        for diff in diffs where !existingExactFroms.contains(diff.from) {
+            if let c = record(from: diff.from, to: diff.to) {
+                added.append(c)
+            }
+        }
+        return added
     }
 
     @discardableResult
@@ -895,22 +1091,43 @@ enum SettingsStore {
 // MARK: - Launch at Login (SMAppService)
 
 enum LaunchAtLoginHelper {
-    static var isEnabled: Bool {
-        SMAppService.mainApp.status == .enabled
+    enum Status: Equatable, Sendable {
+        case enabled
+        case requiresApproval
+        case notRegistered
+        case notFound
     }
 
-    static func setEnabled(_ enabled: Bool) -> Result<Void, Error> {
+    static var status: Status {
+        switch SMAppService.mainApp.status {
+        case .enabled: return .enabled
+        case .requiresApproval: return .requiresApproval
+        case .notRegistered: return .notRegistered
+        case .notFound: return .notFound
+        @unknown default: return .notRegistered
+        }
+    }
+
+    static var isEnabled: Bool {
+        status == .enabled
+    }
+
+    static func openLoginItemsSettings() {
+        SMAppService.openSystemSettingsLoginItems()
+    }
+
+    static func setEnabled(_ enabled: Bool) -> Result<Status, Error> {
         do {
             if enabled {
                 if SMAppService.mainApp.status != .enabled {
                     try SMAppService.mainApp.register()
                 }
             } else {
-                if SMAppService.mainApp.status == .enabled {
+                if SMAppService.mainApp.status == .enabled || SMAppService.mainApp.status == .requiresApproval {
                     try SMAppService.mainApp.unregister()
                 }
             }
-            return .success(())
+            return .success(status)
         } catch {
             return .failure(error)
         }
@@ -1480,6 +1697,8 @@ final class Session {
     let seq: Int
     let id = UUID()
     let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
+    var isSelfTarget: Bool { pid == ProcessInfo.processInfo.processIdentifier }
+    weak var selfTextView: NSTextView?
     var initial: AXUIElement?
     var initialWindow: AXUIElement?
     var initialNoValue = false
@@ -1544,11 +1763,15 @@ final class ShaveAppController: ObservableObject {
     @Published var axTrusted: Bool = PasteHelper.isAccessibilityTrusted()
     @Published var micAuthorized: Bool = (AVCaptureDevice.authorizationStatus(for: .audio) == .authorized)
     @Published var launchAtLogin: Bool = LaunchAtLoginHelper.isEnabled
-    @Published var showDictionarySheet: Bool = false { didSet { if showDictionarySheet { cancel() } } }
+    @Published var launchAtLoginStatus: LaunchAtLoginHelper.Status = LaunchAtLoginHelper.status
+    @Published var launchAtLoginError: String? = nil
+    @Published var showDictionarySheet: Bool = false
     @Published var dictFromText: String = ""
     @Published var dictToText: String = ""
     @Published var dictFilterText: String = ""
     @Published var dictPreviewText: String = ""
+    @Published var autoLearnFilterText: String = ""
+    @Published var editingOriginalFrom: String? = nil
     @Published var fillerRemovalEnabled: Bool = UserDefaults.standard.bool(forKey: "shaveapp.fillerRemovalEnabled")
 
     @Published var politeTriggerKey: TriggerKeyConfig = SettingsStore.loadPoliteTriggerKey() {
@@ -1607,10 +1830,12 @@ final class ShaveAppController: ObservableObject {
     @Published var lastDeliveredText: String = ""
     @Published var statusMessage: String = "待機中"
     @Published var ruleCount: Int = 0
+    @Published var regexRuleCount: Int = 0
     @Published var baseRuleCount: Int = BuiltinBaseDictionary.rules.count
     @Published var baseDictEnabled: Bool = true
     @Published var exactRules: [ExactRule] = []
     @Published var autoLearnCandidates: [AutoLearnCandidate] = []
+    @Published var aiMetrics = AIProcessingMetrics()
     @Published var meterHistory: [CGFloat] = Array(repeating: 0.04, count: 96)
 
     let dictURL: URL
@@ -1671,14 +1896,30 @@ final class ShaveAppController: ObservableObject {
         stopKeyCapture()
     }
 
+    func refreshLaunchAtLoginStatus() {
+        let st = LaunchAtLoginHelper.status
+        let enabled = (st == .enabled)
+        if st != launchAtLoginStatus || enabled != launchAtLogin {
+            launchAtLoginStatus = st
+            launchAtLogin = enabled
+            if st == .enabled || st == .notRegistered {
+                launchAtLoginError = nil
+            }
+            onStateChange?()
+        }
+    }
+
     func refreshAXStatus() {
         let trusted = PasteHelper.isAccessibilityTrusted()
         let micOK = (AVCaptureDevice.authorizationStatus(for: .audio) == .authorized)
-        if trusted != axTrusted || micOK != micAuthorized {
+        let loginSt = LaunchAtLoginHelper.status
+        if trusted != axTrusted || micOK != micAuthorized || loginSt != launchAtLoginStatus {
             DispatchQueue.main.async {
                 let axChanged = (trusted != self.axTrusted)
                 self.axTrusted = trusted
                 self.micAuthorized = micOK
+                self.launchAtLoginStatus = loginSt
+                self.launchAtLogin = (loginSt == .enabled)
                 self.onStateChange?()
                 if axChanged { DebugLog.write(.accessibility) }
             }
@@ -1688,11 +1929,28 @@ final class ShaveAppController: ObservableObject {
     func setLaunchAtLogin(_ enabled: Bool) {
         let res = LaunchAtLoginHelper.setEnabled(enabled)
         switch res {
-        case .success:
-            launchAtLogin = LaunchAtLoginHelper.isEnabled
-            statusMessage = launchAtLogin ? "ログイン時起動: オン" : "ログイン時起動: オフ"
+        case .success(let st):
+            launchAtLoginStatus = st
+            launchAtLogin = (st == .enabled)
+            switch st {
+            case .enabled:
+                launchAtLoginError = nil
+                statusMessage = "ログイン時起動: オン"
+            case .requiresApproval:
+                launchAtLoginError = "システム設定で許可が必要です"
+                statusMessage = "ログイン時起動: システム設定で許可が必要です"
+            case .notRegistered:
+                launchAtLoginError = nil
+                statusMessage = enabled ? "ログイン時起動: 未登録（署名・配置場所を確認）" : "ログイン時起動: オフ"
+            case .notFound:
+                launchAtLoginError = "ログイン項目サービスが見つかりません"
+                statusMessage = "ログイン時起動: アプリ配置場所を確認してください"
+            }
         case .failure(let err):
-            launchAtLogin = LaunchAtLoginHelper.isEnabled
+            let st = LaunchAtLoginHelper.status
+            launchAtLoginStatus = st
+            launchAtLogin = (st == .enabled)
+            launchAtLoginError = err.localizedDescription
             statusMessage = "ログイン時起動の設定に失敗: \(err.localizedDescription)"
             DebugLog.write(.loginFailure)
         }
@@ -1719,6 +1977,7 @@ final class ShaveAppController: ObservableObject {
 
     private func syncDictState() {
         exactRules = postProcessor.exactRules
+        regexRuleCount = postProcessor.regexRuleCount
         ruleCount = postProcessor.ruleCount
         baseRuleCount = postProcessor.baseRuleCount
         baseDictEnabled = postProcessor.baseDictEnabled
@@ -1791,9 +2050,33 @@ final class ShaveAppController: ObservableObject {
         }
     }
 
+    func beginEditDictRule(_ rule: ExactRule) {
+        editingOriginalFrom = rule.from
+        dictFromText = rule.from
+        dictToText = rule.to
+    }
+
+    func cancelEditDictRule() {
+        editingOriginalFrom = nil
+        dictFromText = ""
+        dictToText = ""
+    }
+
+    func saveEditedDictRule(oldFrom: String, from: String, to: String) {
+        do {
+            try postProcessor.editRule(oldFrom: oldFrom, from: from, to: to)
+            editingOriginalFrom = nil
+            syncDictState()
+            statusMessage = "辞書を更新しました: 「\(from)」→「\(to)」"
+        } catch {
+            statusMessage = "保存ロック中・辞書更新エラー: \(error.localizedDescription)"
+        }
+    }
+
     func deleteDictRule(from: String) {
         do {
             try postProcessor.removeRule(from: from)
+            if editingOriginalFrom == from { cancelEditDictRule() }
             syncDictState()
             statusMessage = "辞書から削除しました: 「\(from)」"
         } catch {
@@ -1882,7 +2165,7 @@ final class ShaveAppController: ObservableObject {
     static let bits: [UInt16:UInt] = [59:1,56:2,60:4,55:8,54:16,58:32,61:64,62:8192,
                                     63:NSEvent.ModifierFlags.function.rawValue,57:NSEvent.ModifierFlags.capsLock.rawValue]
     private func handleKeyEvent(_ event: NSEvent) {
-        guard isListeningEnabled, !isCapturingKey, !showDictionarySheet else { return }
+        guard isListeningEnabled, !isCapturingKey else { return }
         if [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type), hud.containsEvent(event) {
             return
         }
@@ -2028,12 +2311,18 @@ final class ShaveAppController: ObservableObject {
         activeTriggerKey = key ?? triggerKey
         let hints = postProcessor.aiHintTerms
         let s = Session(postProcessor.snapshot, mode: mode, aiHints: hints)
-        let probe = PasteHelper.focusProbe(s.pid)
-        s.initial = probe.element
-        s.initialWindow = probe.window
-        s.initialNoValue = probe.noValue
-        s.initialReason = probe.reason
-        s.initialRole = probe.role
+        if s.isSelfTarget {
+            s.selfTextView = NSApp.keyWindow?.firstResponder as? NSTextView
+            s.initialReason = s.selfTextView != nil ? "selfTextView" : "selfNoTextView"
+            s.initialRole = s.selfTextView != nil ? "AXTextField" : "none"
+        } else {
+            let probe = PasteHelper.focusProbe(s.pid)
+            s.initial = probe.element
+            s.initialWindow = probe.window
+            s.initialNoValue = probe.noValue
+            s.initialReason = probe.reason
+            s.initialRole = probe.role
+        }
         DebugLog.diag([
             "seq": String(s.seq), "stage": "begin",
             "trigger": triggerMode.rawValue,
@@ -2178,21 +2467,41 @@ final class ShaveAppController: ObservableObject {
                 if shouldAI && !preText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     let hudAccent = s.mode == .polite ? NSColor(calibratedRed: 1.0, green: 0.72, blue: 0.25, alpha: 1.0) : NSColor(calibratedRed: 0.16, green: 0.83, blue: 1.0, alpha: 1.0)
                     self.hud.show("[\(s.mode.label)] AI整文中…", accent: hudAccent)
-                    let polished = await LocalAIPolisher.polish(preText, mode: s.mode, hints: s.aiHints)
+                    self.aiMetrics.aiAttempts += 1
+                    let polished = await LocalAIPolisher.polishDetailed(preText, mode: s.mode, hints: s.aiHints)
                     guard self.valid(s,.finalizing) else { return }
+                    self.aiMetrics.lastAIMs = polished.elapsedMs
+                    switch polished.outcome {
+                    case .applied:
+                        self.aiMetrics.aiSuccesses += 1
+                        self.aiMetrics.aiCorrections += 1
+                        self.aiMetrics.lastOutcomeLabel = "補正"
+                    case .unchanged:
+                        self.aiMetrics.aiSuccesses += 1
+                        self.aiMetrics.aiUnchanged += 1
+                        self.aiMetrics.lastOutcomeLabel = "変更なし"
+                    case .rejected(let reason):
+                        self.aiMetrics.aiRejected += 1
+                        self.aiMetrics.lastOutcomeLabel = "棄却(\(reason))"
+                    case .skipped:
+                        self.aiMetrics.lastOutcomeLabel = "スキップ"
+                    }
                     aiInput = polished.text
-                    if polished.usedAI {
-                        self.autoLearnQueue.observe(
+                    if polished.usedAI && !s.isSelfTarget {
+                        let detected = self.autoLearnQueue.observeAll(
                             before: preText,
                             after: polished.text,
                             existingExactFroms: Set(self.exactRules.map { $0.from })
                         )
+                        self.aiMetrics.learnCandidatesDetected += detected.count
                         self.autoLearnCandidates = self.autoLearnQueue.items
                     }
                 } else {
                     aiInput = preText
                 }
-                let text = s.rules.applyDictOnly(aiInput)
+                let dictResult = s.rules.applyDictOnlyDetailed(aiInput)
+                self.aiMetrics.dictReplacements += dictResult.replacements
+                let text = dictResult.text
                 let stopMs = s.stopBegan.map { self.msBetween($0, .now) } ?? "-"
                 guard !s.finals.isEmpty, !text.isEmpty else {
                     let res: String
@@ -2224,8 +2533,31 @@ final class ShaveAppController: ObservableObject {
                 self.liveText = text
                 self.lastDeliveredText = text
                 self.hud.show(text)
-                let report = PasteHelper.deliverDetailed(text, restore: self.restoreClipboard, pid: s.pid, initial: s.initial, initialWindow: s.initialWindow, initialNoValue: s.initialNoValue, initialReason: s.initialReason, initialRole: s.initialRole) {
-                    self.valid(s,.delivering)
+                let report: PasteHelper.DeliverReport
+                if s.isSelfTarget {
+                    if NSApp.isActive,
+                       let editor = s.selfTextView,
+                       NSApp.keyWindow?.firstResponder === editor,
+                       self.valid(s, .delivering) {
+                        editor.insertText(text, replacementRange: editor.selectedRange())
+                        report = PasteHelper.DeliverReport(
+                            message: "アプリ内入力欄へ直接入力済み",
+                            outcome: "self_directInsert", sentCmdV: false,
+                            initAX: s.initialReason, currAX: "selfTextView", currRole: "AXTextField",
+                            sameWin: "1", sameRole: "1", cfEq: "self1", restore: "notNeeded"
+                        )
+                    } else {
+                        report = PasteHelper.DeliverReport(
+                            message: "アプリ内に保持（入力欄のフォーカスが移動）",
+                            outcome: "copy_selfFocusChanged", sentCmdV: false,
+                            initAX: s.initialReason, currAX: "selfChanged", currRole: "none",
+                            sameWin: "na", sameRole: "na", cfEq: "self0", restore: "notNeeded"
+                        )
+                    }
+                } else {
+                    report = PasteHelper.deliverDetailed(text, restore: self.restoreClipboard, pid: s.pid, initial: s.initial, initialWindow: s.initialWindow, initialNoValue: s.initialNoValue, initialReason: s.initialReason, initialRole: s.initialRole) {
+                        self.valid(s,.delivering)
+                    }
                 }
                 DebugLog.diag([
                     "seq": String(s.seq), "stage": "deliver",
@@ -2241,10 +2573,11 @@ final class ShaveAppController: ObservableObject {
                     "pressMs": pressMs, "stopMs": stopMs,
                     "result": "final", "outcome": report.outcome, "restore": report.restore
                 ])
+                let deliveredOK = report.sentCmdV || report.outcome == "self_directInsert"
                 if report.sentCmdV { DebugLog.write(.pasteEvent) }
                 else if report.outcome.hasPrefix("copy_") { DebugLog.write(.copyOnly) }
-                else { DebugLog.write(.clipboardBlocked) }
-                self.reset(s, report.message, warning: !report.sentCmdV)
+                else if !deliveredOK { DebugLog.write(.clipboardBlocked) }
+                self.reset(s, report.message, warning: !deliveredOK)
             } catch {
                 if self.session?.id == s.id {
                     DebugLog.write(.analysisFailed)
@@ -2272,10 +2605,10 @@ private enum AppInfo {
     static let studioName = "スタジオみかさがわ"
     static let studioEnglish = "STUDIO MIKASAGAWA"
     static var shortVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.5.1"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.5.2"
     }
     static var buildNumber: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "6"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "8"
     }
     static var versionLabel: String {
         "v\(shortVersion) (\(buildNumber))"
@@ -2297,6 +2630,45 @@ private enum FFTheme {
     static let textSecondary = Color(red: 0.62, green: 0.67, blue: 0.75)
 }
 
+private struct CyberToggleStyle: ToggleStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    var compact: Bool = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let on = configuration.isOn
+        Button {
+            configuration.isOn.toggle()
+        } label: {
+            HStack(spacing: compact ? 6 : 8) {
+                configuration.label
+                    .opacity(isEnabled ? 1.0 : 0.45)
+                Spacer(minLength: 4)
+                HStack(spacing: 4) {
+                    Text(on ? "ON" : "OFF")
+                        .font(.system(size: compact ? 8.5 : 9, weight: .bold, design: .monospaced))
+                        .foregroundColor(on ? FFTheme.cyan : FFTheme.textSecondary)
+                    ZStack(alignment: on ? .trailing : .leading) {
+                        Capsule()
+                            .fill(on ? FFTheme.cyan.opacity(isEnabled ? 0.92 : 0.38) : Color(red: 0.23, green: 0.26, blue: 0.32))
+                            .overlay(
+                                Capsule().stroke(on ? FFTheme.cyan : FFTheme.border, lineWidth: 1)
+                            )
+                            .frame(width: compact ? 28 : 32, height: compact ? 15 : 17)
+                        Circle()
+                            .fill(on ? Color.white : Color(white: 0.72))
+                            .frame(width: compact ? 11 : 13, height: compact ? 11 : 13)
+                            .padding(.horizontal, 2)
+                    }
+                }
+                .opacity(isEnabled ? 1.0 : 0.45)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .animation(.easeOut(duration: 0.12), value: on)
+    }
+}
+
 struct DictionaryRegistrationSheet: View {
     @ObservedObject var controller: ShaveAppController
 
@@ -2308,6 +2680,14 @@ struct DictionaryRegistrationSheet: View {
         }
     }
 
+    private var filteredCandidates: [AutoLearnCandidate] {
+        let q = controller.autoLearnFilterText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return controller.autoLearnCandidates }
+        return controller.autoLearnCandidates.filter {
+            $0.from.localizedCaseInsensitiveContains(q) || $0.to.localizedCaseInsensitiveContains(q)
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
@@ -2315,7 +2695,7 @@ struct DictionaryRegistrationSheet: View {
                     Text("DICTIONARY REGISTRATION")
                         .font(.system(size: 13, weight: .bold, design: .monospaced))
                         .foregroundColor(FFTheme.cyan)
-                    Text("よく誤認識される単語や固有名詞を登録できます（将来の自動学習に対応予定）")
+                    Text("誤認識の置換ルールを登録・編集できます（最大10,000件 / 音声認識への優先語彙は上位80語を分離供給）")
                         .font(.system(size: 10.5))
                         .foregroundColor(FFTheme.textSecondary)
                 }
@@ -2346,31 +2726,39 @@ struct DictionaryRegistrationSheet: View {
                         .textFieldStyle(.roundedBorder)
                 }
                 Button(action: register) {
-                    Text("登録")
+                    Text(controller.editingOriginalFrom != nil ? "更新" : "登録")
                         .font(.system(size: 12, weight: .bold))
                         .foregroundColor(.black)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 6)
-                        .background(canSubmit ? FFTheme.cyan : FFTheme.border)
+                        .background(canSubmit ? (controller.editingOriginalFrom != nil ? FFTheme.amber : FFTheme.cyan) : FFTheme.border)
                         .cornerRadius(7)
                 }
                 .buttonStyle(.plain)
                 .disabled(!canSubmit)
                 .padding(.top, 16)
+                if controller.editingOriginalFrom != nil {
+                    Button("取消") {
+                        controller.cancelEditDictRule()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .padding(.top, 16)
+                }
             }
             .padding(12)
             .background(FFTheme.panel)
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(FFTheme.border, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(controller.editingOriginalFrom != nil ? FFTheme.amber.opacity(0.6) : FFTheme.border, lineWidth: 1))
             .cornerRadius(10)
 
             HStack {
-                Text("登録済み（\(filteredRules.count) / \(controller.ruleCount)）· 内蔵基礎辞書 \(controller.baseRuleCount)語")
-                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                Text("ユーザー辞書: \(filteredRules.count) / \(controller.exactRules.count)件（上限 10,000）\(controller.regexRuleCount > 0 ? " · 正規表現 \(controller.regexRuleCount)件" : "") · 内蔵 \(controller.baseRuleCount)語")
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
                     .foregroundColor(FFTheme.textSecondary)
                 Spacer()
-                TextField("検索...", text: $controller.dictFilterText)
+                TextField("辞書を検索...", text: $controller.dictFilterText)
                     .textFieldStyle(.roundedBorder)
-                    .frame(width: 160)
+                    .frame(width: 150)
                     .controlSize(.small)
             }
 
@@ -2389,6 +2777,11 @@ struct DictionaryRegistrationSheet: View {
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundColor(FFTheme.textPrimary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
+                            Button(action: { controller.beginEditDictRule(rule) }) {
+                                Image(systemName: "pencil.circle.fill")
+                                    .foregroundColor(FFTheme.cyan.opacity(0.8))
+                            }
+                            .buttonStyle(.plain)
                             Button(action: { controller.deleteDictRule(from: rule.from) }) {
                                 Image(systemName: "xmark.circle.fill")
                                     .foregroundColor(FFTheme.textSecondary.opacity(0.7))
@@ -2402,46 +2795,65 @@ struct DictionaryRegistrationSheet: View {
                     }
                 }
             }
-            .frame(height: 190)
+            .frame(height: 170)
 
             VStack(alignment: .leading, spacing: 6) {
-                HStack {
+                HStack(spacing: 8) {
                     Text("自動学習候補（AI補正から抽出）")
                         .font(.system(size: 10, weight: .semibold, design: .monospaced))
                         .foregroundColor(FFTheme.amber)
+                    Text("\(filteredCandidates.count) / \(controller.autoLearnCandidates.count)件")
+                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                        .foregroundColor(.black)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(FFTheme.amber.opacity(controller.autoLearnCandidates.isEmpty ? 0.35 : 0.95))
+                        .cornerRadius(4)
                     Spacer()
-                    Text("\(controller.autoLearnCandidates.count)件")
-                        .font(.system(size: 9.5, design: .monospaced))
-                        .foregroundColor(FFTheme.textSecondary)
+                    if !controller.autoLearnCandidates.isEmpty {
+                        TextField("候補を検索...", text: $controller.autoLearnFilterText)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 130)
+                            .controlSize(.mini)
+                    }
                 }
                 if controller.autoLearnCandidates.isEmpty {
                     Text("AI整文で短い語句が修正されると、ここにワンクリック登録候補が溜まります。")
                         .font(.system(size: 10))
                         .foregroundColor(FFTheme.textSecondary)
+                } else if filteredCandidates.isEmpty {
+                    Text("検索条件に一致する候補はありません。")
+                        .font(.system(size: 10))
+                        .foregroundColor(FFTheme.textSecondary)
                 } else {
-                    ForEach(Array(controller.autoLearnCandidates.prefix(5))) { item in
-                        HStack(spacing: 8) {
-                            Text("\(item.from) → \(item.to)")
-                                .font(.system(size: 11))
-                                .foregroundColor(FFTheme.textPrimary)
-                                .lineLimit(1)
-                            Text("×\(item.count)")
-                                .font(.system(size: 9.5, design: .monospaced))
-                                .foregroundColor(FFTheme.amber)
-                            Spacer()
-                            Button("登録") {
-                                controller.promoteAutoLearnCandidate(item)
+                    ScrollView {
+                        LazyVStack(spacing: 4) {
+                            ForEach(filteredCandidates) { item in
+                                HStack(spacing: 8) {
+                                    Text("\(item.from) → \(item.to)")
+                                        .font(.system(size: 11))
+                                        .foregroundColor(FFTheme.textPrimary)
+                                        .lineLimit(1)
+                                    Text("×\(item.count)")
+                                        .font(.system(size: 9.5, design: .monospaced))
+                                        .foregroundColor(FFTheme.amber)
+                                    Spacer()
+                                    Button("登録") {
+                                        controller.promoteAutoLearnCandidate(item)
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .tint(FFTheme.cyan)
+                                    .controlSize(.mini)
+                                    Button(action: { controller.dismissAutoLearnCandidate(item) }) {
+                                        Image(systemName: "xmark.circle.fill")
+                                            .foregroundColor(FFTheme.textSecondary.opacity(0.75))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
                             }
-                            .buttonStyle(.borderedProminent)
-                            .tint(FFTheme.cyan)
-                            .controlSize(.mini)
-                            Button(action: { controller.dismissAutoLearnCandidate(item) }) {
-                                Image(systemName: "xmark.circle.fill")
-                                    .foregroundColor(FFTheme.textSecondary.opacity(0.75))
-                            }
-                            .buttonStyle(.plain)
                         }
                     }
+                    .frame(maxHeight: 110)
                 }
             }
             .padding(10)
@@ -2457,6 +2869,7 @@ struct DictionaryRegistrationSheet: View {
                     ))
                     .font(.system(size: 11, weight: .medium))
                     .foregroundColor(FFTheme.textPrimary)
+                    .toggleStyle(CyberToggleStyle(compact: true))
 
                     Toggle("内蔵基礎辞書（\(BuiltinBaseDictionary.rules.count)語）", isOn: Binding(
                         get: { controller.baseDictEnabled },
@@ -2464,6 +2877,7 @@ struct DictionaryRegistrationSheet: View {
                     ))
                     .font(.system(size: 11, weight: .medium))
                     .foregroundColor(FFTheme.textPrimary)
+                    .toggleStyle(CyberToggleStyle(compact: true))
                 }
 
                 TextField("プレビュー入力（例: えーと、しゃべあぷです）", text: $controller.dictPreviewText)
@@ -2500,7 +2914,11 @@ struct DictionaryRegistrationSheet: View {
     }
 
     private func register() {
-        controller.addDictRule(from: controller.dictFromText, to: controller.dictToText)
+        if let oldFrom = controller.editingOriginalFrom {
+            controller.saveEditedDictRule(oldFrom: oldFrom, from: controller.dictFromText, to: controller.dictToText)
+        } else {
+            controller.addDictRule(from: controller.dictFromText, to: controller.dictToText)
+        }
         controller.dictFromText = ""
         controller.dictToText = ""
     }
@@ -2541,12 +2959,14 @@ struct MainPluginView: View {
 
             aiControlBar
 
+            aiMetricsBar
+
             hudControlBar
 
             footerBar
         }
         .padding(18)
-        .frame(width: 680, height: 556 + (controller.micAuthorized ? 0 : 56) + (controller.axTrusted ? 0 : 56))
+        .frame(width: 680, height: 590 + (controller.micAuthorized ? 0 : 56) + (controller.axTrusted ? 0 : 56))
         .background(
             LinearGradient(
                 colors: [FFTheme.bg, Color(red: 0.055, green: 0.065, blue: 0.088)],
@@ -2833,22 +3253,37 @@ struct MainPluginView: View {
 
                 Toggle(isOn: $controller.restoreClipboard) {
                     Text("クリップボード復元")
-                        .font(.system(size: 11.5))
+                        .font(.system(size: 11))
                         .foregroundColor(FFTheme.textPrimary)
+                        .lineLimit(1)
                 }
-                .toggleStyle(.switch)
-                .controlSize(.small)
+                .toggleStyle(CyberToggleStyle(compact: true))
 
                 Toggle(isOn: Binding(
                     get: { controller.launchAtLogin },
                     set: { controller.setLaunchAtLogin($0) }
                 )) {
                     Text("ログイン時に起動")
-                        .font(.system(size: 11.5))
+                        .font(.system(size: 11))
                         .foregroundColor(FFTheme.textPrimary)
+                        .lineLimit(1)
                 }
-                .toggleStyle(.switch)
-                .controlSize(.small)
+                .toggleStyle(CyberToggleStyle(compact: true))
+
+                if controller.launchAtLoginStatus == .requiresApproval {
+                    Button("システム設定で許可…") {
+                        LaunchAtLoginHelper.openLoginItemsSettings()
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundColor(FFTheme.amber)
+                } else if let err = controller.launchAtLoginError {
+                    Text(err)
+                        .font(.system(size: 9))
+                        .foregroundColor(FFTheme.coral)
+                        .lineLimit(1)
+                        .help(err)
+                }
             }
             .padding(12)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -2876,6 +3311,15 @@ struct MainPluginView: View {
                     HStack(spacing: 5) {
                         Image(systemName: "plus.circle.fill")
                         Text("辞書登録・管理")
+                        if !controller.autoLearnCandidates.isEmpty {
+                            Text("\(controller.autoLearnCandidates.count)")
+                                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                .foregroundColor(.black)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(FFTheme.amber)
+                                .cornerRadius(4)
+                        }
                     }
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundColor(.black)
@@ -2948,8 +3392,8 @@ struct MainPluginView: View {
             Toggle("ライトAI整文", isOn: $controller.aiPolishEnabled)
                 .font(.system(size: 10.5, weight: .medium))
                 .foregroundColor(FFTheme.textPrimary)
-                .toggleStyle(.switch)
-                .controlSize(.mini)
+                .toggleStyle(CyberToggleStyle(compact: true))
+                .frame(width: 155)
 
             Spacer()
 
@@ -3004,6 +3448,47 @@ struct MainPluginView: View {
         .cornerRadius(10)
     }
 
+    private var aiMetricsBar: some View {
+        let m = controller.aiMetrics
+        return HStack(spacing: 10) {
+            Text("累計")
+                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                .foregroundColor(FFTheme.textSecondary)
+            metricChip("AI実行", "\(m.aiAttempts)", FFTheme.textPrimary)
+                .help("起動後のAI整文の試行回数（累計）")
+            metricChip("成功", "\(m.aiSuccesses)", FFTheme.emerald)
+                .help("ガードを通過した回数（補正＋変更なしの累計）")
+            metricChip("補正", "\(m.aiCorrections)", FFTheme.cyan)
+                .help("AI整文で文章が実際に変化した回数（累計）")
+            metricChip("候補", "\(m.learnCandidatesDetected)", FFTheme.amber)
+                .help("AI補正から抽出した自動学習候補の累計件数")
+            metricChip("置換", "\(m.dictReplacements)", FFTheme.cyan)
+                .help("内蔵辞書・ユーザー辞書・正規表現による置換回数の累計")
+            Spacer()
+            Text("直近 \(m.lastAIMs)ms · \(m.lastOutcomeLabel)")
+                .font(.system(size: 9.5, design: .monospaced))
+                .foregroundColor(FFTheme.textSecondary)
+                .lineLimit(1)
+                .help("直近1回のAI処理時間と結果（補正 / 変更なし / 棄却理由: empty, tooLong, tooShort, badPrefix, termInjection, timeoutOrError）")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(FFTheme.panel.opacity(0.85))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(FFTheme.border.opacity(0.8), lineWidth: 1))
+        .cornerRadius(8)
+    }
+
+    private func metricChip(_ label: String, _ value: String, _ color: Color) -> some View {
+        HStack(spacing: 3) {
+            Text(label)
+                .font(.system(size: 9.5))
+                .foregroundColor(FFTheme.textSecondary)
+            Text(value)
+                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .foregroundColor(color)
+        }
+    }
+
     private var hudControlBar: some View {
         HStack(spacing: 12) {
             HStack(spacing: 6) {
@@ -3013,8 +3498,8 @@ struct MainPluginView: View {
                 Toggle("入力中HUDを表示", isOn: $controller.hudEnabled)
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundColor(FFTheme.textPrimary)
-                    .toggleStyle(.switch)
-                    .controlSize(.mini)
+                    .toggleStyle(CyberToggleStyle(compact: true))
+                    .frame(width: 190)
             }
 
             Text("ドラッグで位置移動可")
