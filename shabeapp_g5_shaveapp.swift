@@ -936,6 +936,12 @@ enum PasteHelper {
         }
     }
 
+    static func openMicrophoneSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
     static func sendCmdV() -> Bool {
         guard let src = CGEventSource(stateID: .privateState) else { return false }
         let keyV: CGKeyCode = 9
@@ -1536,6 +1542,7 @@ final class ShaveAppController: ObservableObject {
     @Published var isCapturingKey: Bool = false
     @Published var captureTarget: KeyCaptureTarget = .main
     @Published var axTrusted: Bool = PasteHelper.isAccessibilityTrusted()
+    @Published var micAuthorized: Bool = (AVCaptureDevice.authorizationStatus(for: .audio) == .authorized)
     @Published var launchAtLogin: Bool = LaunchAtLoginHelper.isEnabled
     @Published var showDictionarySheet: Bool = false { didSet { if showDictionarySheet { cancel() } } }
     @Published var dictFromText: String = ""
@@ -1666,11 +1673,14 @@ final class ShaveAppController: ObservableObject {
 
     func refreshAXStatus() {
         let trusted = PasteHelper.isAccessibilityTrusted()
-        if trusted != axTrusted {
+        let micOK = (AVCaptureDevice.authorizationStatus(for: .audio) == .authorized)
+        if trusted != axTrusted || micOK != micAuthorized {
             DispatchQueue.main.async {
+                let axChanged = (trusted != self.axTrusted)
                 self.axTrusted = trusted
+                self.micAuthorized = micOK
                 self.onStateChange?()
-                DebugLog.write(.accessibility)
+                if axChanged { DebugLog.write(.accessibility) }
             }
         }
     }
@@ -1692,6 +1702,19 @@ final class ShaveAppController: ObservableObject {
     func requestAccessibility() {
         PasteHelper.promptAccessibility()
         PasteHelper.openAccessibilitySettings()
+    }
+
+    func requestMicrophone() {
+        let status = AVCaptureDevice.authorizationStatus(for: .audio)
+        if status == .notDetermined {
+            Task { @MainActor in
+                let granted = await AVCaptureDevice.requestAccess(for: .audio)
+                self.micAuthorized = granted
+                self.onStateChange?()
+            }
+        } else {
+            PasteHelper.openMicrophoneSettings()
+        }
     }
 
     private func syncDictState() {
@@ -2249,10 +2272,10 @@ private enum AppInfo {
     static let studioName = "スタジオみかさがわ"
     static let studioEnglish = "STUDIO MIKASAGAWA"
     static var shortVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.5.0"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.5.1"
     }
     static var buildNumber: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "5"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "6"
     }
     static var versionLabel: String {
         "v\(shortVersion) (\(buildNumber))"
@@ -2504,6 +2527,10 @@ struct MainPluginView: View {
         VStack(spacing: 14) {
             headerBar
 
+            if !controller.micAuthorized {
+                microphoneBanner
+            }
+
             if !controller.axTrusted {
                 accessibilityBanner
             }
@@ -2519,7 +2546,7 @@ struct MainPluginView: View {
             footerBar
         }
         .padding(18)
-        .frame(width: 680, height: controller.axTrusted ? 556 : 612)
+        .frame(width: 680, height: 556 + (controller.micAuthorized ? 0 : 56) + (controller.axTrusted ? 0 : 56))
         .background(
             LinearGradient(
                 colors: [FFTheme.bg, Color(red: 0.055, green: 0.065, blue: 0.088)],
@@ -2585,6 +2612,38 @@ struct MainPluginView: View {
             }
             .buttonStyle(.plain)
         }
+    }
+
+    private var microphoneBanner: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "mic.slash.fill")
+                .foregroundColor(FFTheme.cyan)
+                .font(.system(size: 14))
+            VStack(alignment: .leading, spacing: 2) {
+                Text("マイクの権限がオフです")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(FFTheme.textPrimary)
+                Text("「設定を開く」から プライバシーとセキュリティ → マイク で ShaveApp をオンにしてください。")
+                    .font(.system(size: 10.5))
+                    .foregroundColor(FFTheme.textSecondary)
+            }
+            Spacer()
+            Button(action: { controller.requestMicrophone() }) {
+                Text("設定を開く")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(.black)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(FFTheme.cyan)
+                    .cornerRadius(6)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(FFTheme.cyan.opacity(0.10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(FFTheme.cyan.opacity(0.5), lineWidth: 1))
+        .cornerRadius(10)
     }
 
     private var accessibilityBanner: some View {
@@ -3045,9 +3104,12 @@ struct MainPluginView: View {
             }
         }
         setupStatusBar()
-        // Launch silently in the menu bar (window hidden until requested)
         controller.start()
         updateMenuBarUI()
+        // On first launch (when required permissions aren't granted yet), open the guided panel automatically.
+        if !controller.micAuthorized || !controller.axTrusted {
+            showMainWindow()
+        }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

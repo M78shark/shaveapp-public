@@ -85,10 +85,10 @@ tell application "Finder"
         set icon size of viewOptions to 96
         set text size of viewOptions to 12
         set background picture of viewOptions to file ".background:dmg-background.png"
-        set position of item "ShaveApp.app" of container window to {175, 173}
-        set position of item "Applications" of container window to {485, 173}
+        set position of item "ShaveApp.app" of container window to {175, 163}
+        set position of item "Applications" of container window to {485, 163}
         try
-            set position of item "ShaveAppマニュアル.html" of container window to {330, 340}
+            set position of item "ShaveAppマニュアル.html" of container window to {330, 343}
         end try
         close
         open
